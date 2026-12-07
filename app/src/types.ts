@@ -1,5 +1,11 @@
 import { ChildProcessWithoutNullStreams } from "child_process";
 
+// COMMON
+
+export type MediaMetadataType = {
+  tags: string[];
+};
+
 // TRACK
 
 export type TrackType = {
@@ -13,6 +19,7 @@ export type TrackType = {
   duration: number;
   audioQuality: string;
   audioModes?: string[];
+  mediaMetadata?: MediaMetadataType;
   releaseDate: string;
   title: string;
   id: string;
@@ -60,6 +67,7 @@ export type AlbumType = {
   duration: number;
   audioQuality: string;
   audioModes?: string[];
+  mediaMetadata?: MediaMetadataType;
   numberOfTracks: number;
   releaseDate: string;
   title: string;
@@ -240,6 +248,8 @@ export type ModuleTypeKeys =
 
 export type ConfigType = {
   noToken: boolean;
+  requiresPkceAuth: boolean;
+  noAtmosToken: boolean;
   output: string;
   parameters: ConfigParametersType;
   tiddl_config: ConfigTiddleType;
@@ -303,6 +313,8 @@ export type ConfigTiddleType = {
     expires_at: number;
     user_id: string;
     country_code: string;
+    auth_type?: "oauth" | "pkce";
+    is_pkce?: boolean;
   };
 };
 

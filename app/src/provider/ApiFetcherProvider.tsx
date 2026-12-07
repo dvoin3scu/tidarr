@@ -44,9 +44,14 @@ type ApiFetcherContextType = {
     retry_failed: () => Promise<unknown>;
     auth: (body: string) => Promise<AuthType | undefined>;
     is_auth_active: () => Promise<CheckAuthType | undefined>;
-    get_token_sse: (
-      setOutput: React.Dispatch<React.SetStateAction<string | undefined>>,
-    ) => {
+    start_pkce_login: () => Promise<
+      { loginId: string; loginUrl: string } | undefined
+    >;
+    complete_pkce_login: (
+      loginId: string,
+      redirectUrl: string,
+    ) => Promise<{ success: boolean; message: string } | undefined>;
+    get_atmos_token_sse: (onOutput: (output: string) => void) => {
       eventSource: EventSourcePlus;
       controller: EventSourceController;
     };
@@ -114,51 +119,36 @@ export function APIFetcherProvider({ children }: { children: ReactNode }) {
   ): Promise<T | undefined> {
     options = withAuthHeader(options);
 
-    let output!: T;
-
     try {
       setApiError(undefined);
 
-      await fetch(url, { ...options, cache: "no-cache" }).then(
-        function (response) {
-          if (response.status === 200) {
-            output = response.json().then<T>(function (data) {
-              return data;
-            }) as T;
+      const response = await fetch(url, { ...options, cache: "no-cache" });
 
-            return;
-          }
+      if (response.status === 200) {
+        return (await response.json()) as T;
+      }
 
-          if (response.status === 401) {
-            // Unauthorized - redirect to login
-            if (getAuthToken()) {
-              localStorage.removeItem(LOCALSTORAGE_TOKEN_KEY);
-            }
-            // window.location.href = "/login";
-            output = response.json().then<T>(function (data) {
-              return data;
-            }) as T;
+      if (response.status === 401) {
+        // Unauthorized - drop the stored token
+        if (getAuthToken()) {
+          localStorage.removeItem(LOCALSTORAGE_TOKEN_KEY);
+        }
 
-            return;
-          }
+        return (await response.json()) as T;
+      }
 
-          if (handleForbidden(response)) {
-            return;
-          }
+      if (handleForbidden(response)) {
+        return;
+      }
 
-          if (response.status >= 500) {
-            setApiError(response);
-            return;
-          }
-        },
-      );
+      if (response.status >= 500) {
+        setApiError(response);
+        return;
+      }
     } catch (e: unknown) {
       console.log((e as Error).message);
       setApiError({ statusText: (e as Error).message } as Response);
-      return;
     }
-
-    return output;
   }
 
   function streamExpressJS(
@@ -272,29 +262,30 @@ export function APIFetcherProvider({ children }: { children: ReactNode }) {
 
   // Tidal token
 
-  function get_token_sse(
-    setOutput: React.Dispatch<React.SetStateAction<string | undefined>>,
-  ): {
+  async function start_pkce_login() {
+    return await queryExpressJS<{ loginId: string; loginUrl: string }>(
+      `${apiUrl}/token/pkce/start`,
+    );
+  }
+
+  async function complete_pkce_login(loginId: string, redirectUrl: string) {
+    return await queryExpressJS<{ success: boolean; message: string }>(
+      `${apiUrl}/token/pkce/complete`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ loginId, redirectUrl }),
+      },
+    );
+  }
+
+  function get_atmos_token_sse(onOutput: (output: string) => void): {
     eventSource: EventSourcePlus;
     controller: EventSourceController;
   } {
-    const { eventSource, controller } = streamExpressJS(
-      `${apiUrl}/run-token`,
-      (message) => {
-        if (message.data?.length === 0) return;
-
-        const url = message.data
-          .match(/https?:\/\/[^\s]+/)?.[0]
-          .replace("'", "");
-        if (url) {
-          setOutput(url);
-        } else {
-          setOutput(message.data);
-        }
-      },
-    );
-
-    return { eventSource, controller };
+    return streamExpressJS(`${apiUrl}/token/atmos`, (message) => {
+      if (message.data?.length > 0) onOutput(message.data);
+    });
   }
 
   async function delete_token() {
@@ -591,7 +582,9 @@ export function APIFetcherProvider({ children }: { children: ReactNode }) {
       retry_failed,
       auth,
       is_auth_active,
-      get_token_sse,
+      start_pkce_login,
+      complete_pkce_login,
+      get_atmos_token_sse,
       delete_token,
       get_sync_list,
       add_sync_item,
